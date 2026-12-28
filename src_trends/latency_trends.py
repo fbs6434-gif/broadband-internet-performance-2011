@@ -416,27 +416,9 @@ def run_months(entries, workers=None, force=False):
             except Exception as exc:
                 print(f"FAILED {e['year']}-{e['month']:02d}: {exc}", flush=True,
                       file=sys.stderr)
-                raise
+                results.append({"year": int(e["year"]), "month": int(e["month"]),
+                                "error": str(exc)})
     return results
-
-
-def select_snapshot_meta(meta, kind):
-    by_year = {}
-    for entry in meta:
-        by_year.setdefault(int(entry["year"]), []).append(entry)
-    selected = []
-    for year in range(2011, 2024):
-        cands = by_year.get(year, [])
-        pref_month = 9 if (kind == "trace" and year == 2014) else 6
-        pref = [m for m in cands if int(m["month"]) == pref_month]
-        valid = [m for m in pref if m.get(f"{kind}_found") and m.get(f"{kind}_units", 0) > 0]
-        if not valid:
-            valid = [m for m in cands if m.get(f"{kind}_found") and m.get(f"{kind}_units", 0) > 0]
-        if not valid:
-            valid = pref[:1]
-        if valid:
-            selected.append(valid[0])
-    return selected
 
 
 def load_month_frame(kind, meta_entries):
@@ -574,7 +556,7 @@ def main():
         ("trace", "Traceroute first-public-hop latency, 2011-2023",
          "Latency (ms; median across units)", "fig10_traceroute_latency_2011_2023.png"),
     ]:
-        selected = select_snapshot_meta(meta, kind)
+        selected = [m for m in meta if m.get(f"{kind}_found") and m.get(f"{kind}_units", 0) > 0]
         pd.DataFrame(selected).to_csv(C.OUT / f"{kind}_latency_coverage.csv", index=False)
         raw = load_month_frame(kind, selected)
         raw = attach_isp(raw)
@@ -585,12 +567,12 @@ def main():
         summary.append(series.assign(kind=kind))
         if not args.no_plot:
             if kind == "udp":
-                note = ("June snapshot per year (2011-2023); median of unit-level mean RTT; "
-                        "dashed lines are the paper Table 4 averages.")
+                note = ("All available monthly snapshots aggregated per year (2011-2023); "
+                        "median of unit-year mean RTT; dashed lines are paper Table 4 averages.")
             else:
-                note = ("June snapshot per year (2014 uses September; traceroute unavailable "
-                        "2011-2013); median first-public-hop RTT; providers with <10 profiled "
-                        "units omitted (2023). Paper lines are Table 4 averages.")
+                note = ("All available monthly snapshots aggregated per year (traceroute "
+                        "available from July 2014); median of unit-year mean first-public-hop "
+                        "RTT; providers with <10 profiled units omitted. Paper lines are Table 4 averages.")
             plot_latency(series, PAPER_LATENCY, title, ylabel,
                          PLOT_DIR / fname, note)
     pd.concat(summary, ignore_index=True).to_csv(
