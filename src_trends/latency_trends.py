@@ -504,6 +504,16 @@ def plot_latency(series, paper_values, title, ylabel, out_path, footnote):
     import matplotlib
     matplotlib.use("Agg")
     import matplotlib.pyplot as plt
+    from matplotlib import font_manager
+
+    available = {f.name for f in font_manager.fontManager.ttflist}
+    family = "Times New Roman" if "Times New Roman" in available else "Nimbus Roman"
+    if family not in available:
+        family = "Liberation Serif"
+    plt.rcParams.update({"font.family": family, "font.size": 11,
+                         "axes.titlesize": 13, "axes.labelsize": 12,
+                         "xtick.labelsize": 10, "ytick.labelsize": 10,
+                         "legend.fontsize": 8})
 
     providers = list(paper_values)
     colors = {p: f"C{i}" for i, p in enumerate(providers)}
