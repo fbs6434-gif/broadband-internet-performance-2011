@@ -482,10 +482,27 @@ def annual_provider_series(df, providers):
     return pd.DataFrame(rows).sort_values(["provider", "year"]).reset_index(drop=True)
 
 
+def monthly_provider_series(df, providers):
+    cols = ["provider", "year", "month", "date", "mean_ms", "median_ms",
+            "n_units", "n_tests"]
+    if df.empty:
+        return pd.DataFrame(columns=cols)
+    sub = df[df["isp"].isin(providers)].copy()
+    if sub.empty:
+        return pd.DataFrame(columns=cols)
+    g = (sub.groupby(["isp", "year", "month"], as_index=False)
+         .agg(mean_ms=("avg_ms", "mean"), median_ms=("avg_ms", "median"),
+              n_units=("unit_id", "nunique"), n_tests=("n_tests", "sum")))
+    g = g.rename(columns={"isp": "provider"})
+    g["date"] = pd.to_datetime(dict(year=g["year"], month=g["month"], day=1))
+    return g[cols].sort_values(["provider", "date"]).reset_index(drop=True)
+
+
 def plot_latency(series, paper_values, title, ylabel, out_path, footnote):
     import matplotlib
     matplotlib.use("Agg")
     import matplotlib.pyplot as plt
+    from matplotlib import dates as mdates
     from matplotlib import font_manager
 
     available = {f.name for f in font_manager.fontManager.ttflist}
@@ -501,20 +518,21 @@ def plot_latency(series, paper_values, title, ylabel, out_path, footnote):
     colors = {p: f"C{i}" for i, p in enumerate(providers)}
     fig, ax = plt.subplots(figsize=(14, 7.5))
     for p in providers:
-        sub = series[(series["provider"] == p) & (series["n_units"] >= 10)].sort_values("year")
+        sub = series[(series["provider"] == p) & (series["n_units"] >= 10)].sort_values("date")
         if not sub.empty:
-            ax.plot(sub["year"], sub["median_ms"], marker="o", linewidth=2,
-                    markersize=5, color=colors[p], label=f"{p} measured")
+            ax.plot(sub["date"], sub["median_ms"], marker="o", linewidth=1.5,
+                    markersize=2.8, color=colors[p], label=f"{p} measured")
         ax.axhline(paper_values[p], linestyle="--", linewidth=1.3,
                    color=colors[p], alpha=0.8,
                    label=f"{p} paper ({paper_values[p]:.2f} ms)")
-    ax.set_xlim(2010.7, 2023.3)
-    ax.set_xticks(range(2011, 2024))
+    ax.set_xlim(pd.Timestamp("2011-01-01"), pd.Timestamp("2023-12-31"))
+    ax.xaxis.set_major_locator(mdates.YearLocator())
+    ax.xaxis.set_major_formatter(mdates.DateFormatter("%Y"))
     ax.set_xlabel("Year")
     ax.set_ylabel(ylabel)
     ax.set_title(title)
     ax.grid(True, alpha=0.25)
-    ax.legend(fontsize=7.5, ncol=2, loc="center left",
+    ax.legend(fontsize=8, ncol=2, loc="center left",
               bbox_to_anchor=(1.01, 0.5), framealpha=0.9)
     fig.text(0.01, 0.01, footnote, fontsize=8, color="#444444")
     fig.tight_layout(rect=(0, 0.035, 1, 1))
@@ -552,9 +570,9 @@ def main():
     summary = []
     for kind, title, ylabel, fname in [
         ("udp", "UDP latency measurement test, 2011-2023",
-         "Latency (ms; median across units)", "fig09_udp_latency_2011_2023.png"),
+         "Latency (ms; monthly median across units)", "fig09_udp_latency_2011_2023.png"),
         ("trace", "Traceroute first-public-hop latency, 2011-2023",
-         "Latency (ms; median across units)", "fig10_traceroute_latency_2011_2023.png"),
+         "Latency (ms; monthly median across units)", "fig10_traceroute_latency_2011_2023.png"),
     ]:
         selected = [m for m in meta if m.get(f"{kind}_found") and m.get(f"{kind}_units", 0) > 0]
         pd.DataFrame(selected).to_csv(C.OUT / f"{kind}_latency_coverage.csv", index=False)
@@ -562,17 +580,19 @@ def main():
         raw = attach_isp(raw)
         out_csv = C.OUT / f"{kind}_latency_unit_month.csv"
         raw.to_csv(out_csv, index=False)
-        series = annual_provider_series(raw, providers)
-        series.to_csv(C.OUT / f"{kind}_latency_provider_year.csv", index=False)
-        summary.append(series.assign(kind=kind))
+        annual = annual_provider_series(raw, providers)
+        annual.to_csv(C.OUT / f"{kind}_latency_provider_year.csv", index=False)
+        series = monthly_provider_series(raw, providers)
+        series.to_csv(C.OUT / f"{kind}_latency_provider_month.csv", index=False)
+        summary.append(annual.assign(kind=kind))
         if not args.no_plot:
             if kind == "udp":
-                note = ("All available monthly snapshots aggregated per year (2011-2023); "
-                        "median of unit-year mean RTT; dashed lines are paper Table 4 averages.")
+                note = ("Monthly values for all available months (2011-2023); median across units; "
+                        "dashed lines are paper Table 4 averages.")
             else:
-                note = ("All available monthly snapshots aggregated per year (traceroute "
-                        "available from July 2014); median of unit-year mean first-public-hop "
-                        "RTT; providers with <10 profiled units omitted. Paper lines are Table 4 averages.")
+                note = ("Monthly values for all available months (traceroute from July 2014); "
+                        "median first-public-hop RTT across units; providers with <10 profiled "
+                        "units omitted. Dashed lines are paper Table 4 averages.")
             plot_latency(series, PAPER_LATENCY, title, ylabel,
                          PLOT_DIR / fname, note)
     pd.concat(summary, ignore_index=True).to_csv(
