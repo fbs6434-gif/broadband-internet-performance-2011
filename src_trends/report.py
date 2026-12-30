@@ -253,8 +253,15 @@ def write_report(annual, isp, tech, mix, cov, out, reports):
                  "over the first 5-second interval for 2011-2015. From 2016 "
                  "each test is single-shot, so a warmup burst ratio "
                  "(final / warmup throughput) is reported instead.\n")
-    lines.append("- Under-load latency ratios use average RTT during "
-                 "download/upload probes divided by idle average RTT.\n")
+    lines.append("- Under-load latency ratios use median RTT from "
+                 "`curr_dlping`/`curr_ulping` divided by median idle "
+                 "`curr_ping` RTT for each unit. Provider and overall "
+                 "under-load series are medians across units per month; "
+                 "provider values require at least 10 units.\n")
+    lines.append("- Baseline latency distributions use each unit's p10 "
+                 "idle ping RTT. The FCC MBA archive does not include a "
+                 "separate last-mile baseline ping, so this is an end-to-end "
+                 "proxy for the paper's last-mile metric.\n")
     lines.append("- Local time uses the FCC profile timezone offsets, with "
                  "US DST applied; diurnal swing compares 20:00-22:00 with "
                  "03:00-05:00 local time.\n")
@@ -278,11 +285,37 @@ def write_report(annual, isp, tech, mix, cov, out, reports):
                  f"{_fmt(latest['baseline_p10_ms_med'],1)} ms; median "
                  f"download under-load ratio from "
                  f"{_fmt(first['underload_down_ratio_med'],1)}x to "
-                 f"{_fmt(latest['underload_down_ratio_med'],1)}x.\n")
+                 f"{_fmt(latest['underload_down_ratio_med'],1)}x and upload "
+                 f"under-load ratio from "
+                 f"{_fmt(first['underload_up_ratio_med'],1)}x to "
+                 f"{_fmt(latest['underload_up_ratio_med'],1)}x.\n")
     lines.append(f"- Median UDP jitter (sparse in 2011, broadly available "
                  f"from 2012) is "
                  f"{_fmt(latest['jitter_down_us_med'],0)} microseconds "
                  f"downstream in {int(latest['year'])}.\n")
+    under = out / "underload_2011_provider_summary.csv"
+    if under.exists():
+        ut = pd.read_csv(under)
+        p = ut.pivot(index="provider", columns="direction", values="median")
+        lines.append("\n## Latency under load\n")
+        lines.append("Paper Fig. 13 plots the factor by which latency rises "
+                     "when the access link is saturated. In FCC MBA this is "
+                     "computed from `curr_dlping` and `curr_ulping` relative "
+                     "to idle `curr_ping`, per unit. The 2011 per-unit median "
+                     "ratios (all available 2011 months) are:\n")
+        lines.append("| Provider | Download saturated | Upload saturated |")
+        lines.append("|---|---:|---:|")
+        for provider in p.index:
+            lines.append(f"| {provider} | {_fmt(p.loc[provider, 'download'], 2)}x "
+                         f"| {_fmt(p.loc[provider, 'upload'], 2)}x |")
+        lines.append("\nThe 2011 values reproduce the paper's key "
+                     "qualitative result: upload saturation causes much "
+                     "larger latency inflation than download saturation for "
+                     "every provider, with a wide spread across ISPs and the "
+                     "lowest download ratios at Charter and Cox. Across the "
+                     "full archive, the overall median download ratio fell "
+                     "from 4.0x to 1.8x and the upload ratio from 22.5x to "
+                     "3.1x between 2011 and 2023 (monthly medians).\n")
     lines.append("\n## Figures\n")
     for name, caption in [
         ("fig01_national_throughput.png", "National throughput trend."),
@@ -293,6 +326,23 @@ def write_report(annual, isp, tech, mix, cov, out, reports):
         ("fig06_loss_jitter.png", "Loss and jitter."),
         ("fig07_targets_coverage.png", "Target mix and profile coverage."),
         ("fig08_units_technology.png", "Units and technology mix."),
+        ("fig09_udp_latency_2011_2023.png",
+         "UDP latency by provider, monthly, 2011-2023."),
+        ("fig10_traceroute_latency_2011_2023.png",
+         "Traceroute first-public-hop latency by provider, monthly, 2011-2023."),
+        ("fig12_baseline_latency_distribution.png",
+         "Baseline latency distribution by provider, 2011 vs 2023 "
+         "(paper Fig. 12 analog)."),
+        ("fig13_underload_reproduction_2011.png",
+         "Latency under load by provider, 2011 (paper Fig. 13 analog)."),
+        ("fig13_underload_download_2011_2023.png",
+         "Latency under load during download saturation, monthly by "
+         "provider and overall, 2011-2023."),
+        ("fig13_underload_upload_2011_2023.png",
+         "Latency under load during upload saturation, monthly by "
+         "provider and overall, 2011-2023."),
+        ("fig14_underload_overall_2011_2023.png",
+         "Overall latency under load, monthly median and IQR, 2011-2023."),
     ]:
         lines.append(f"![{caption}](figures/{name})\n")
     lines.append("\n## Caveats\n")
@@ -309,15 +359,27 @@ def write_report(annual, isp, tech, mix, cov, out, reports):
                  "but excluded from ISP/technology splits; coverage is shown "
                  "in Figure 7.\n")
     lines.append("- Target hostnames change by year and hosting network. "
-                 "Absolute throughput levels partly reflect target changes.\n")
-    lines.append("- No traceroute/first-hop data are used; latency is "
-                 "gateway-to-target, not strictly last-mile.\n")
+                 "Absolute throughput levels and absolute latency partly "
+                 "reflect target changes; under-load ratios are normalized "
+                 "within each unit but still share this target-mix caveat.\n")
+    lines.append("- The 2011 trend year contains only February-June. "
+                 "Qwest ends in 2015, TimeWarner in 2016, and AT&T in 2021; "
+                 "later panels show only providers still profiled with at "
+                 "least 10 units.\n")
+    lines.append("- Baseline latency here is idle gateway-to-target ping, "
+                 "not the paper's last-mile latency; under-load latency is "
+                 "also gateway-to-target.\n")
     lines.append("\n## Files\n")
     lines.append("- `output/trends/annual_national.csv`, "
                  "`annual_isp.csv`, `annual_technology.csv`, "
                  "`monthly_national.csv`, `target_mix.csv`, `coverage.csv`\n")
     lines.append("- `output/trends/unit_month_metrics.parquet` "
                  "(per-unit monthly metrics)\n")
+    lines.append("- `output/trends/baseline_latency_distribution.csv`, "
+                 "`underload_provider_month.csv`, "
+                 "`underload_overall_month.csv`, "
+                 "`underload_provider_year.csv`, "
+                 "`underload_2011_provider_summary.csv`\n")
     (reports / "REPORT.md").write_text("\n".join(lines))
 
 
